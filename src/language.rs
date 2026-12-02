@@ -30,12 +30,12 @@ pub fn language_for_extension(extension: &str) -> Option<LanguageSpec> {
 fn language_name_for_alias(extension: &str) -> Option<&'static str> {
     match extension {
         "py" => "python",
-        "js" | "jsx" => "javascript",
-        "ts" => "typescript",
+        "js" | "jsx" | "mjs" | "cjs" => "javascript",
+        "ts" | "mts" | "cts" => "typescript",
         "tsx" => "tsx",
         "go" => "go",
         "java" => "java",
-        "kt" => "kotlin",
+        "kt" | "kts" => "kotlin",
         "scala" => "scala",
         "c" | "h" => "c",
         "cpp" | "cc" | "cxx" | "hpp" => "cpp",
@@ -58,7 +58,7 @@ fn language_name_for_alias(extension: &str) -> Option<&'static str> {
         "proto" => "proto",
         "svelte" => "svelte",
         "elm" => "elm",
-        "groovy" => "groovy",
+        "groovy" | "gradle" => "groovy",
         "cue" => "cue",
         _ => return None,
     }
@@ -77,7 +77,7 @@ fn extension_or_basename(file_path: &str) -> Option<&str> {
 
 fn comment_query(name: &str) -> &'static str {
     match name {
-        "rust" | "java" => "(line_comment) @comment\n(block_comment) @comment",
+        "rust" | "java" | "groovy" => "(line_comment) @comment\n(block_comment) @comment",
         "kotlin" => "(line_comment) @comment\n(multiline_comment) @comment",
         _ => "(comment) @comment",
     }
@@ -131,11 +131,16 @@ mod tests {
             "py",
             "js",
             "jsx",
+            "mjs",
+            "cjs",
             "ts",
+            "mts",
+            "cts",
             "tsx",
             "go",
             "java",
             "kt",
+            "kts",
             "scala",
             "c",
             "h",
@@ -169,6 +174,7 @@ mod tests {
             "svelte",
             "elm",
             "groovy",
+            "gradle",
             "cue",
         ];
 
@@ -194,11 +200,16 @@ mod tests {
             "py",
             "js",
             "jsx",
+            "mjs",
+            "cjs",
             "ts",
+            "mts",
+            "cts",
             "tsx",
             "go",
             "java",
             "kt",
+            "kts",
             "scala",
             "c",
             "h",
@@ -232,6 +243,7 @@ mod tests {
             "svelte",
             "elm",
             "groovy",
+            "gradle",
             "cue",
         ];
 
