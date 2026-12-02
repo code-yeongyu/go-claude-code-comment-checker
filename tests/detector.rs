@@ -84,70 +84,136 @@ fn detect_given_go_comment_returns_comment_info() {
     assert!(!comments[0].is_docstring);
 }
 
+const SMOKE_CASES: &[(&str, &str, &str, CommentType)] = &[
+    (
+        "main.go",
+        "// Go comment\npackage main",
+        "Go comment",
+        CommentType::Line,
+    ),
+    (
+        "test.ts",
+        "// TypeScript comment\nconst x: number = 1;",
+        "TypeScript comment",
+        CommentType::Line,
+    ),
+    (
+        "index.mts",
+        "// TypeScript ESM comment\nexport const x: number = 1;",
+        "TypeScript ESM comment",
+        CommentType::Line,
+    ),
+    (
+        "index.cts",
+        "// TypeScript CommonJS comment\nexport const x: number = 1;",
+        "TypeScript CommonJS comment",
+        CommentType::Line,
+    ),
+    (
+        "test.js",
+        "// JavaScript comment\nconst x = 1;",
+        "JavaScript comment",
+        CommentType::Line,
+    ),
+    (
+        "index.mjs",
+        "// ESM comment\nexport const x = 1;",
+        "ESM comment",
+        CommentType::Line,
+    ),
+    (
+        "index.cjs",
+        "// CommonJS comment\nmodule.exports = 1;",
+        "CommonJS comment",
+        CommentType::Line,
+    ),
+    (
+        "Test.java",
+        "// Java comment\npublic class Test {}",
+        "Java comment",
+        CommentType::Line,
+    ),
+    (
+        "main.c",
+        "// C comment\nint main() { return 0; }",
+        "C comment",
+        CommentType::Line,
+    ),
+    (
+        "main.cpp",
+        "// C++ comment\nint main() { return 0; }",
+        "C++ comment",
+        CommentType::Line,
+    ),
+    (
+        "main.rs",
+        "// Rust comment\nfn main() {}",
+        "Rust comment",
+        CommentType::Line,
+    ),
+    (
+        "test.rb",
+        "# Ruby comment\nputs \"hello\"",
+        "Ruby comment",
+        CommentType::Line,
+    ),
+    (
+        "script.sh",
+        "# Bash comment\necho \"hello\"",
+        "Bash comment",
+        CommentType::Line,
+    ),
+    (
+        "Main.kt",
+        "// Kotlin comment\nfun main() {}",
+        "Kotlin comment",
+        CommentType::Line,
+    ),
+    (
+        "build.gradle.kts",
+        "// Gradle Kotlin DSL comment\nplugins { kotlin(\"jvm\") }",
+        "Gradle Kotlin DSL comment",
+        CommentType::Line,
+    ),
+    (
+        "build.gradle",
+        "// Gradle Groovy DSL comment\ndependencies { implementation(\"g:a:1\") }",
+        "Gradle Groovy DSL comment",
+        CommentType::Line,
+    ),
+    (
+        "script.groovy",
+        "/* Groovy block comment */\ndef x = 1",
+        "Groovy block comment",
+        CommentType::Block,
+    ),
+    (
+        "main.swift",
+        "// Swift comment\nprint(\"hello\")",
+        "Swift comment",
+        CommentType::Line,
+    ),
+];
+
 #[test]
 fn detect_given_multilanguage_smoke_cases_returns_comment() {
     // given
     let detector = CommentDetector::new();
-    let cases = [
-        ("main.go", "// Go comment\npackage main", "Go comment"),
-        (
-            "test.ts",
-            "// TypeScript comment\nconst x: number = 1;",
-            "TypeScript comment",
-        ),
-        (
-            "test.js",
-            "// JavaScript comment\nconst x = 1;",
-            "JavaScript comment",
-        ),
-        (
-            "Test.java",
-            "// Java comment\npublic class Test {}",
-            "Java comment",
-        ),
-        (
-            "main.c",
-            "// C comment\nint main() { return 0; }",
-            "C comment",
-        ),
-        (
-            "main.cpp",
-            "// C++ comment\nint main() { return 0; }",
-            "C++ comment",
-        ),
-        ("main.rs", "// Rust comment\nfn main() {}", "Rust comment"),
-        ("test.rb", "# Ruby comment\nputs \"hello\"", "Ruby comment"),
-        (
-            "script.sh",
-            "# Bash comment\necho \"hello\"",
-            "Bash comment",
-        ),
-        (
-            "Main.kt",
-            "// Kotlin comment\nfun main() {}",
-            "Kotlin comment",
-        ),
-        (
-            "main.swift",
-            "// Swift comment\nprint(\"hello\")",
-            "Swift comment",
-        ),
-    ];
 
     // when
-    let results: Vec<_> = cases
+    let results: Vec<_> = SMOKE_CASES
         .iter()
-        .map(|(path, source, expected)| {
+        .map(|(path, source, expected, expected_type)| {
             let comments = detector.detect(source, path, false);
-            (comments, expected)
+            (comments, expected, *expected_type)
         })
         .collect();
 
     // then
-    for (comments, expected) in results {
+    for (comments, expected, expected_type) in results {
         assert_eq!(comments.len(), 1, "expected one comment for {expected}");
         assert!(comments[0].text.contains(expected));
-        assert_eq!(comments[0].comment_type, CommentType::Line);
+        assert_eq!(comments[0].comment_type, expected_type);
     }
 }
 

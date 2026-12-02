@@ -7,8 +7,11 @@ pub struct LanguageSpec {
 
 #[must_use]
 pub fn language_for_path(file_path: &str) -> Option<LanguageSpec> {
-    let ext = extension_or_basename(file_path)?;
-    language_for_extension(ext)
+    let name = file_path.rsplit('/').next().unwrap_or(file_path);
+    match name.rsplit_once('.') {
+        Some((_, extension)) if !extension.is_empty() => language_for_extension(extension),
+        _ => language_for_basename(name),
+    }
 }
 
 #[must_use]
@@ -30,12 +33,12 @@ pub fn language_for_extension(extension: &str) -> Option<LanguageSpec> {
 fn language_name_for_alias(extension: &str) -> Option<&'static str> {
     match extension {
         "py" => "python",
-        "js" | "jsx" => "javascript",
-        "ts" => "typescript",
+        "js" | "jsx" | "mjs" | "cjs" => "javascript",
+        "ts" | "mts" | "cts" => "typescript",
         "tsx" => "tsx",
         "go" => "go",
         "java" => "java",
-        "kt" => "kotlin",
+        "kt" | "kts" => "kotlin",
         "scala" => "scala",
         "c" | "h" => "c",
         "cpp" | "cc" | "cxx" | "hpp" => "cpp",
@@ -58,26 +61,23 @@ fn language_name_for_alias(extension: &str) -> Option<&'static str> {
         "proto" => "proto",
         "svelte" => "svelte",
         "elm" => "elm",
-        "groovy" => "groovy",
+        "groovy" | "gradle" => "groovy",
         "cue" => "cue",
         _ => return None,
     }
     .into()
 }
 
-fn extension_or_basename(file_path: &str) -> Option<&str> {
-    let name = file_path.rsplit('/').next().unwrap_or(file_path);
-    if let Some((_, ext)) = name.rsplit_once('.') {
-        if !ext.is_empty() {
-            return Some(ext);
-        }
+fn language_for_basename(name: &str) -> Option<LanguageSpec> {
+    match name.to_ascii_lowercase().as_str() {
+        "dockerfile" => language_for_extension("dockerfile"),
+        _ => None,
     }
-    (!name.is_empty()).then_some(name)
 }
 
 fn comment_query(name: &str) -> &'static str {
     match name {
-        "rust" | "java" => "(line_comment) @comment\n(block_comment) @comment",
+        "rust" | "java" | "groovy" => "(line_comment) @comment\n(block_comment) @comment",
         "kotlin" => "(line_comment) @comment\n(multiline_comment) @comment",
         _ => "(comment) @comment",
     }
@@ -113,15 +113,18 @@ mod tests {
     use super::{language_for_extension, language_for_path};
 
     #[test]
-    fn language_for_path_supports_dockerfile_basename() {
+    fn language_for_path_given_extensionless_file_matches_by_whole_name_only() {
         // given
-        let file_path = "Dockerfile";
+        let cases = [("Dockerfile", Some("dockerfile")), ("bin/gradle", None)];
 
-        // when
-        let language = language_for_path(file_path);
-
-        // then
-        assert_eq!(language.map(|spec| spec.name), Some("dockerfile"));
+        // when / then
+        for (file_path, expected) in cases {
+            assert_eq!(
+                language_for_path(file_path).map(|spec| spec.name),
+                expected,
+                "unexpected language for {file_path}"
+            );
+        }
     }
 
     #[test]
@@ -131,11 +134,16 @@ mod tests {
             "py",
             "js",
             "jsx",
+            "mjs",
+            "cjs",
             "ts",
+            "mts",
+            "cts",
             "tsx",
             "go",
             "java",
             "kt",
+            "kts",
             "scala",
             "c",
             "h",
@@ -169,6 +177,7 @@ mod tests {
             "svelte",
             "elm",
             "groovy",
+            "gradle",
             "cue",
         ];
 
@@ -194,11 +203,16 @@ mod tests {
             "py",
             "js",
             "jsx",
+            "mjs",
+            "cjs",
             "ts",
+            "mts",
+            "cts",
             "tsx",
             "go",
             "java",
             "kt",
+            "kts",
             "scala",
             "c",
             "h",
@@ -232,6 +246,7 @@ mod tests {
             "svelte",
             "elm",
             "groovy",
+            "gradle",
             "cue",
         ];
 
