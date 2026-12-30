@@ -1,13 +1,22 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Rehearse only (dispatch never publishes)
+        type: boolean
+        default: true
+      release_tag:
+        description: Existing release providing the five archives
+        type: string
+        default: v0.8.2
   push:
     tags:
       - "v*"
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -15,6 +24,7 @@ env:
 
 jobs:
   qa:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,23 +119,16 @@ jobs:
       - name: Build release binary
         run: cargo build -p comment-checker --release --locked --target ${{ matrix.target }}
 
-      - name: Sign and notarize macOS binary
+      - name: Transfer unsigned macOS binary to signing
         if: matrix.os_name == 'darwin'
-        timeout-minutes: 75
-        env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          MACOS_SIGNING_REQUIRED: ${{ vars.MACOS_SIGNING_REQUIRED }}
-          BINARY: target/${{ matrix.target }}/release/${{ matrix.binary_name }}
-        run: |
-          bash .github/scripts/macos-sign-and-notarize.sh --identifier ai.sisyphuslabs.comment-checker "$BINARY"
-          printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"a.ts","content":"const a = 1 // one"}}' | "$BINARY" > /dev/null || [ "$?" -eq 2 ]
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release/comment-checker
+          if-no-files-found: error
 
       - name: Package Unix artifact
-        if: matrix.archive_ext == 'tar.gz'
+        if: matrix.os_name == 'linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -147,13 +150,76 @@ jobs:
           Compress-Archive -Path package/* -DestinationPath $artifact -Force
 
       - name: Upload artifact
+        if: matrix.os_name != 'darwin'
         uses: actions/upload-artifact@v4
         with:
           name: comment-checker_${{ matrix.os_name }}_${{ matrix.arch }}
           path: comment-checker_*.${{ matrix.archive_ext }}
 
-  release:
+  sign:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            os_name: darwin
+            arch: amd64
+            binary_name: comment-checker
+            archive_ext: tar.gz
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            os_name: darwin
+            arch: arm64
+            binary_name: comment-checker
+            archive_ext: tar.gz
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release
+
+      - name: Sign and notarize macOS binary
+        timeout-minutes: 75
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          MACOS_SIGNING_REQUIRED: ${{ vars.MACOS_SIGNING_REQUIRED }}
+          BINARY: target/${{ matrix.target }}/release/${{ matrix.binary_name }}
+        run: |
+          chmod +x "$BINARY"
+          bash .github/scripts/macos-sign-and-notarize.sh --identifier ai.sisyphuslabs.comment-checker "$BINARY"
+          printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"a.ts","content":"const a = 1 // one"}}' | "$BINARY" > /dev/null || [ "$?" -eq 2 ]
+
+      - name: Package Unix artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="comment-checker_${{ github.ref_name }}_${{ matrix.os_name }}_${{ matrix.arch }}.tar.gz"
+          mkdir -p package
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" package/comment-checker
+          chmod +x package/comment-checker
+          cp LICENSE README.md package/
+          tar -czf "$artifact" -C package comment-checker LICENSE README.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comment-checker_darwin_${{ matrix.arch }}
+          path: comment-checker_*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [build, sign]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -162,6 +228,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: comment-checker_*
           merge-multiple: true
 
       - name: Create checksums
@@ -205,6 +272,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   homebrew:
+    if: github.event_name == 'push'
     needs: release
     runs-on: ubuntu-latest
     steps:
@@ -278,51 +346,133 @@ jobs:
           git commit -m "Update comment-checker to v$VERSION"
           git push
 
-  npm-publish:
+  prepare:
     needs: release
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && needs.release.result == 'success' && github.repository == 'code-yeongyu/go-claude-code-comment-checker'))
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+    outputs:
+      manifest: ${{ steps.pack.outputs.manifest }}
+      artifact: ${{ steps.pack.outputs.artifact }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Upgrade npm for OIDC trusted publishing
-        run: npm install -g npm@latest
-
-      - name: Configure npm registry
-        run: npm config set registry https://registry.npmjs.org
-
-      - name: Download all artifacts
+      - name: Download release artifacts
+        if: github.event_name == 'push'
         uses: actions/download-artifact@v4
         with:
+          pattern: comment-checker_*
           path: artifacts
           merge-multiple: true
 
-      - name: Extract version
-        id: version
+      - name: Download existing public archives for rehearsal
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${{ github.ref_name }}"
-          VERSION=${VERSION#v}
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          gh release download "$TAG" --repo code-yeongyu/go-claude-code-comment-checker --dir artifacts \
+            --pattern 'comment-checker_*' --pattern checksums.txt
+          (cd artifacts && sha256sum --check checksums.txt)
 
       - name: Prepare npm packages
-        run: bash .github/scripts/prepare-npm-packages.sh "${{ steps.version.outputs.version }}" "${{ github.ref_name }}" artifacts
+        run: bash .github/scripts/prepare-npm-packages.sh "${TAG#v}" "$TAG" artifacts
 
       - name: Test npm package
         run: node --test npm/comment-checker/*.test.js
 
       - name: Verify npm package contents
-        run: bash .github/scripts/verify-npm-packages.sh "${{ steps.version.outputs.version }}"
+        run: bash .github/scripts/verify-npm-packages.sh "${TAG#v}"
 
-      - name: Publish npm packages
+      - name: Pack and checksum
+        id: pack
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm"
+          for dir in npm/comment-checker-{darwin-arm64,darwin-x64,linux-arm64,linux-x64,win32-x64} npm/comment-checker; do
+            (cd "$dir" && npm pack --pack-destination "$RUNNER_TEMP/npm")
+          done
+          cd "$RUNNER_TEMP/npm"
+          # Hash the ordered manifest itself for the single-line job output.
+          sha256sum code-yeongyu-comment-checker-{darwin-arm64,darwin-x64,linux-arm64,linux-x64,win32-x64}-*.tgz \
+            "code-yeongyu-comment-checker-${TAG#v}.tgz" > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 6
+          echo "manifest=$(sha256sum SHA256SUMS)" >> "$GITHUB_OUTPUT"
+          echo "artifact=npm-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.pack.outputs.artifact }}
+          path: ${{ runner.temp }}/npm/
+          if-no-files-found: error
+
+      - name: Preparation summary
+        if: always()
+        run: echo "Preparation on ${{ runner.environment == 'self-hosted' && 'InstaBox' || 'GitHub hosted' }} (${{ job.status }})" >> "$GITHUB_STEP_SUMMARY"
+
+  npm-publish:
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.prepare.outputs.artifact }}
+
+      - name: Verify the exact package before upload
+        shell: bash
+        env:
+          MANIFEST: ${{ needs.prepare.outputs.manifest }}
+        run: |
+          test "$(sha256sum SHA256SUMS)" = "$MANIFEST"
+          sha256sum --check --strict SHA256SUMS
+          # Use Node 24 and its OIDC-capable npm from the hosted image.
+          node_bin=$(find "$RUNNER_TOOL_CACHE/node" -path '*/24.*/x64/bin' -type d | sort -V | tail -1)
+          test -x "$node_bin/npm"
+          echo "$node_bin" >> "$GITHUB_PATH"
+
+      - name: Rehearse all six packages offline
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+          while read -r hash file; do
+            npm publish "$file" --ignore-scripts --provenance --access public \
+              --dry-run --offline --cache="$RUNNER_TEMP/empty-cache"
+          done < SHA256SUMS
+
+      - name: Publish platforms in manifest order and root last
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: true
-        run: bash .github/scripts/publish-npm-packages.sh "${{ steps.version.outputs.version }}"
+        run: |
+          if [[ -n "$NODE_AUTH_TOKEN" ]]; then
+            echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > .npmrc
+          fi
+          while read -r hash file; do
+            name=$(tar -xOf "$file" package/package.json | jq -er .name)
+            status=$(curl -sS -o registry.json -w '%{http_code}' "https://registry.npmjs.org/${name//\//%2f}/${GITHUB_REF_NAME#v}")
+            case "$status" in
+              200)
+                integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+                test "$(jq -er .dist.integrity registry.json)" = "$integrity" ||
+                  { echo "::error::Existing $name has different contents"; exit 1; }
+                echo "$name already published"
+                ;;
+              404) npm publish "$file" --ignore-scripts --access public ;;
+              *) echo "::error::npm lookup returned $status"; exit 1 ;;
+            esac
+          done < SHA256SUMS

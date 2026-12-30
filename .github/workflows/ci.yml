@@ -16,6 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check release and CI runner policy
+        if: runner.os == 'Linux'
+        run: |
+          ruby .github/check-runners.rb
+          echo "Runner policy passed" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set up Rust
         run: |
           rustup component add rustfmt clippy
